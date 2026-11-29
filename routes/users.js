@@ -2,9 +2,9 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const userRepository = require('../repositories/userRepository');
-const { readUsers, writeUsers } = require('../utils/db');
-const { parsePagination, paginatedResponse } = require('../utils/pagination');
 const authMiddleware = require('../middleware/auth');
+const transactionMiddleware = require('../middleware/transaction');
+const { parsePagination, paginatedResponse } = require('../utils/pagination');
 
 function hashPassword(password) {
     return crypto.createHash('sha256').update(password).digest('hex');
@@ -12,142 +12,79 @@ function hashPassword(password) {
 
 router.get('/', async (req, res) => {
     const page = parsePagination(req.query);
-    if (page.error) {
-        return res.status(400).json({ message: page.error });
-    }
+    if (page.error) return res.status(400).json({ message: page.error });
 
     try {
         const result = await userRepository.findAllPublic(page.offset, page.limit);
-        return res.json(paginatedResponse(result, page.offset, page.limit));
+        return res.status(200).json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
-        console.warn('[API Users] SQL Server indisponível, usando fallback local:', err.message);
-        try {
-            const allUsers = readUsers();
-            const sliced = allUsers.slice(page.offset, page.offset + page.limit).map((u) => ({
-                id: u.id,
-                nome: u.nome,
-                usuario: u.usuario,
-                foto: u.foto || 'https://placehold.co/150x150/5f3f71/F4E927?text=User'
-            }));
-            return res.json(paginatedResponse({ items: sliced, total: allUsers.length }, page.offset, page.limit));
-        } catch (fallbackErr) {
-            return res.status(500).json({ message: 'Erro ao listar usuários.' });
-        }
+        console.error('[API Users] Erro ao consultar leitores no SQL Server:', err);
+        return res.status(500).json({ message: 'Erro ao obter usuários do banco de dados.' });
     }
 });
 
+// Obter Perfil do Usuário Autenticado
 router.get('/profile', authMiddleware, async (req, res) => {
     try {
-
-        try {
-            const sqlUser = await userRepository.findById(req.user.id);
-            if (sqlUser) {
-                const { senha, ...userSemSenha } = sqlUser;
-                return res.status(200).json(userSemSenha);
-            }
-        } catch (sqlErr) {
-            console.warn('[API Users] Falha ao consultar perfil no SQL Server, tentando fallback JSON:', sqlErr.message);
-        }
-
-        const users = readUsers();
-        const user = users.find((u) => u.id === req.user.id);
+        const user = await userRepository.findById(req.user.id);
 
         if (!user) {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
         const { senha, ...userSemSenha } = user;
-        return res.status(200).json(userSemSenha);
+        res.status(200).json(userSemSenha);
     } catch (err) {
         console.error(err);
-        return res.status(500).json({ message: 'Erro ao obter dados de perfil.' });
+        res.status(500).json({ message: 'Erro ao obter dados de perfil.' });
     }
 });
 
-router.put('/profile', authMiddleware, async (req, res) => {
+// Atualizar Perfil do Usuário Autenticado
+router.put('/profile', authMiddleware, transactionMiddleware, async (req, res) => {
     try {
         const { nome, nascimento, senha } = req.body;
-        const updates = {};
+        const fields = {};
+        if (typeof nome === 'string' && nome.trim()) fields.nome = nome.trim();
+        if (nascimento) fields.nascimento = nascimento;
+        if (typeof senha === 'string' && senha.trim()) fields.senha = hashPassword(senha);
 
-        if (nome) updates.nome = nome;
-        if (nascimento) updates.nascimento = nascimento;
-        if (senha && senha.trim() !== '') {
-            updates.senha = hashPassword(senha);
-        }
-
-        let updatedUser = null;
-
-        try {
-            updatedUser = await userRepository.update(req.user.id, updates);
-        } catch (sqlErr) {
-            console.warn('[API Users] Aviso ao atualizar usuário no SQL Server:', sqlErr.message);
-        }
-
-        try {
-            const users = readUsers();
-            const userIndex = users.findIndex((u) => u.id === req.user.id);
-
-            if (userIndex !== -1) {
-                const user = users[userIndex];
-                if (nome) user.nome = nome;
-                if (nascimento) user.nascimento = nascimento;
-                if (updates.senha) user.senha = updates.senha;
-
-                users[userIndex] = user;
-                writeUsers(users);
-
-                if (!updatedUser) {
-                    updatedUser = user;
-                }
-            }
-        } catch (jsonErr) {
-            console.warn('[API Users] Aviso ao sincronizar users.json:', jsonErr.message);
-        }
-
-        if (!updatedUser) {
+        const usuarioAtualizado = await req.withTransaction((transaction) =>
+            userRepository.update(req.user.id, fields, transaction)
+        );
+        if (!usuarioAtualizado) {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
-        return res.status(200).json({
+        res.status(200).json({
             message: 'Perfil atualizado com sucesso.',
             user: {
-                id: updatedUser.id,
-                nome: updatedUser.nome,
-                email: updatedUser.email,
-                usuario: updatedUser.usuario
+                id: usuarioAtualizado.id,
+                nome: usuarioAtualizado.nome,
+                email: usuarioAtualizado.email,
+                usuario: usuarioAtualizado.usuario
             }
         });
     } catch (err) {
         console.error(err);
-        return res.status(500).json({ message: 'Erro ao atualizar dados de perfil.' });
+        res.status(500).json({ message: 'Erro ao atualizar dados de perfil.' });
     }
 });
 
-router.delete('/profile', authMiddleware, async (req, res) => {
+// Excluir Conta do Usuário Autenticado
+router.delete('/profile', authMiddleware, transactionMiddleware, async (req, res) => {
     try {
-        let deletedFromSql = false;
-
-        try {
-            await userRepository.remove(req.user.id);
-            deletedFromSql = true;
-        } catch (sqlErr) {
-            console.warn('[API Users] Aviso ao excluir usuário do SQL Server:', sqlErr.message);
-        }
-
-        const users = readUsers();
-        const userIndex = users.findIndex((u) => u.id === req.user.id);
-
-        if (userIndex !== -1) {
-            users.splice(userIndex, 1);
-            writeUsers(users);
-        } else if (!deletedFromSql) {
+        const removed = await req.withTransaction((transaction) =>
+            userRepository.remove(req.user.id, transaction)
+        );
+        if (!removed) {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
-        return res.status(200).json({ message: 'Conta excluída com sucesso.' });
+        res.status(200).json({ message: 'Conta excluída com sucesso.' });
     } catch (err) {
         console.error(err);
-        return res.status(500).json({ message: 'Erro ao excluir conta.' });
+        res.status(500).json({ message: 'Erro ao excluir conta.' });
     }
 });
 
