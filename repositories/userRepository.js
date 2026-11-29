@@ -1,5 +1,11 @@
 const { sql, getPool } = require('../utils/db');
 
+function requireTransaction(transaction) {
+    if (!transaction) {
+        throw new TypeError('As operações de escrita exigem uma transação SQL.');
+    }
+}
+
 const USER_SELECT = `
     SELECT id_leitor AS id,
            nome_leitor AS nome,
@@ -30,9 +36,9 @@ async function findAllPublic(offset = 0, limit = 10) {
     return { items: result.recordsets[1], total: result.recordsets[0][0].total };
 }
 
-async function findDuplicate(email, username) {
-    const pool = await getPool();
-    const result = await pool.request()
+async function findDuplicate(email, username, transaction) {
+    const executor = transaction || await getPool();
+    const result = await executor.request()
         .input('email', sql.VarChar(100), email)
         .input('username', sql.VarChar(50), username)
         .query(`
@@ -62,9 +68,9 @@ async function findById(id) {
     return result.recordset[0] || null;
 }
 
-async function create(user) {
-    const pool = await getPool();
-    const result = await pool.request()
+async function create(user, transaction) {
+    requireTransaction(transaction);
+    const result = await transaction.request()
         .input('id', sql.VarChar(50), user.id)
         .input('name', sql.VarChar(100), user.nome)
         .input('username', sql.VarChar(50), user.usuario)
@@ -82,9 +88,9 @@ async function create(user) {
     return result.recordsets[0][0];
 }
 
-async function update(id, fields) {
-    const pool = await getPool();
-    const request = pool.request().input('id', sql.VarChar(50), id);
+async function update(id, fields, transaction) {
+    requireTransaction(transaction);
+    const request = transaction.request().input('id', sql.VarChar(50), id);
     const updates = [];
 
     if (fields.nome) {
@@ -106,22 +112,22 @@ async function update(id, fields) {
         await request.query(`UPDATE Leitor SET ${updates.join(', ')} WHERE id_leitor = @id`);
     }
 
-    return findById(id);
+    const result = await request.query(`${USER_SELECT} WHERE id_leitor = @id`);
+    return result.recordset[0] || null;
 }
 
-async function remove(id) {
-    const pool = await getPool();
-    const transaction = new sql.Transaction(pool);
-    await transaction.begin();
+async function remove(id, transaction) {
+    requireTransaction(transaction);
+    const result = await transaction.request()
+        .input('id', sql.VarChar(50), id)
+        .query(`
+            DELETE FROM Ler WHERE id_leitor = @id;
+            DELETE FROM Leitor
+            OUTPUT DELETED.id_leitor AS id
+            WHERE id_leitor = @id;
+        `);
 
-    try {
-        const request = new sql.Request(transaction).input('id', sql.VarChar(50), id);
-        await request.query('DELETE FROM Ler WHERE id_leitor = @id; DELETE FROM Leitor WHERE id_leitor = @id;');
-        await transaction.commit();
-    } catch (error) {
-        await transaction.rollback();
-        throw error;
-    }
+    return result.recordset.length > 0;
 }
 
 module.exports = { findAllPublic, findDuplicate, findByIdentifier, findById, create, update, remove };

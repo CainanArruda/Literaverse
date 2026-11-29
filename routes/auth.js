@@ -5,12 +5,13 @@ const jwt = require('jsonwebtoken');
 const userRepository = require('../repositories/userRepository');
 const { readUsers, writeUsers } = require('../utils/db');
 const UserFactory = require('../utils/userFactory');
+const transactionMiddleware = require('../middleware/transaction');
 
 function hashPassword(password) {
     return crypto.createHash('sha256').update(password).digest('hex');
 }
 
-router.post('/register', async (req, res) => {
+router.post('/register', transactionMiddleware, async (req, res) => {
     try {
         const { nome, usuario, email, nascimento, senha } = req.body;
 
@@ -21,34 +22,31 @@ router.post('/register', async (req, res) => {
         const normalizedEmail = email.toLowerCase().trim();
         const normalizedUsername = usuario.trim();
 
-        try {
-            const dup = await userRepository.findDuplicate(normalizedEmail, normalizedUsername);
-            if (dup) {
-                if (dup.emailExists) {
-                    return res.status(400).json({ message: 'Este email já está cadastrado.' });
-                }
-                if (dup.usernameExists) {
-                    return res.status(400).json({ message: 'Este nome de usuário já está em uso.' });
-                }
-            }
-        } catch (sqlErr) {
-            console.warn('[API Auth] Aviso ao verificar duplicidade no SQL Server, checando base local:', sqlErr.message);
-            const users = readUsers();
-            if (users.some((u) => u.email === normalizedEmail)) {
-                return res.status(400).json({ message: 'Este email já está cadastrado.' });
-            }
-            if (users.some((u) => u.usuario === normalizedUsername)) {
-                return res.status(400).json({ message: 'Este nome de usuário já está em uso.' });
-            }
-        }
-
         const hashedPassword = hashPassword(senha);
         const novoUsuario = UserFactory.createUser(nome, normalizedUsername, normalizedEmail, nascimento, hashedPassword);
 
         try {
-            await userRepository.create(novoUsuario);
-        } catch (sqlErr) {
-            console.warn('[API Auth] Aviso ao persistir usuário no SQL Server:', sqlErr.message);
+            await req.withTransaction(async (transaction) => {
+                const dup = await userRepository.findDuplicate(normalizedEmail, normalizedUsername, transaction);
+                if (dup.emailExists) {
+                    const error = new Error('Este email já está cadastrado.');
+                    error.status = 400;
+                    throw error;
+                }
+                if (dup.usernameExists) {
+                    const error = new Error('Este nome de usuário já está em uso.');
+                    error.status = 400;
+                    throw error;
+                }
+
+                await userRepository.create(novoUsuario, transaction);
+            });
+        } catch (error) {
+            if (error.status === 400) {
+                return res.status(error.status).json({ message: error.message });
+            }
+            console.error('[API Auth] Erro ao registrar usuário no SQL Server:', error);
+            return res.status(500).json({ message: 'Erro ao registrar usuário.' });
         }
 
         try {

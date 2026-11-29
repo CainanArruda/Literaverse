@@ -45,9 +45,11 @@ class DatabaseConnection {
     }
 }
 
-const { sql, getPool } = require('../database/connections');
+const { sql, getPool, connectDatabase } = require('../database/connections');
 const instance = DatabaseConnection.getInstance();
 instance.sql = sql;
 instance.getPool = getPool;
+instance.connectDatabase = connectDatabase;
 
 module.exports = instance;
+
