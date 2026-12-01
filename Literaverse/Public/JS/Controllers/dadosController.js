@@ -98,6 +98,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+if (typeof authNotifier !== 'undefined') {
+    authNotifier.subscribe((event) => {
+        if (['login', 'register', 'update', 'delete'].includes(event.action)) {
+            carregarPagina();
+        }
+    });
+}
+
+// Se login/cadastro ocorrer em outra aba, atualiza a listagem de usuários.
+window.addEventListener('storage', (event) => {
+    if (event.key === 'literaverse_token' && recursoAtual === 'users') {
+        carregarPagina();
+    }
+});
+    
     abas.forEach((aba) => {
         aba.addEventListener('click', () => {
             recursoAtual = aba.dataset.recurso;
