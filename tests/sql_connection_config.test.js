@@ -48,3 +48,4 @@ test('conflicting server and instance names are rejected', () => {
         DB_INSTANCE: 'MSSQLSERVER'
     }), /não corresponde/);
 });
+
