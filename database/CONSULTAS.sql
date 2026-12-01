@@ -267,7 +267,7 @@ BEGIN
     END CATCH;
 END;
 GO
-/*inserções*/
+/*
 DECLARE @LivrosJson NVARCHAR(MAX);
 DECLARE @UsuariosJson NVARCHAR(MAX);
 
@@ -458,7 +458,9 @@ BEGIN CATCH
 
     THROW;
 END CATCH;
-GO
+GO 
+    */
+
     
 -- Exemplos de uso, com valores fornecidos pelo chamador:
 -- DECLARE @novoIdAutor INT;
