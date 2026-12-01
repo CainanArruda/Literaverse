@@ -1,4 +1,5 @@
 const { sql, getPool } = require('../utils/db');
+const fallbackStore = require('../utils/fallbackStore');
 
 function requireTransaction(transaction) {
     if (!transaction) {
@@ -17,23 +18,63 @@ const USER_SELECT = `
            foto_perfil AS foto
     FROM Leitor`;
 
-async function findAllPublic(offset = 0, limit = 10) {
-    const pool = await getPool();
-    const result = await pool.request()
-        .input('offset', sql.Int, offset)
-        .input('limit', sql.Int, limit)
-        .query(`
-            SELECT COUNT(1) AS total FROM Leitor;
-            SELECT id_leitor AS id,
-                   nome_leitor AS nome,
-                   usuario_leitor AS usuario,
-                   foto_perfil AS foto
-            FROM Leitor
-            ORDER BY nome_leitor, usuario_leitor, id_leitor
-            OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
-        `);
+function markFallback(value) {
+    if (value && typeof value === 'object') {
+        Object.defineProperty(value, '_fallback', { value: true });
+    }
+    return value;
+}
 
-    return { items: result.recordsets[1], total: result.recordsets[0][0].total };
+function findFallbackUser(identifier) {
+    const normalized = String(identifier).toLowerCase();
+    return fallbackStore.readUsers().find((user) =>
+        user.id === identifier ||
+        String(user.email).toLowerCase() === normalized ||
+        String(user.usuario).toLowerCase() === normalized
+    ) || null;
+}
+
+function normalizeFallbackUser(user) {
+    return {
+        id: user.id,
+        nome: user.nome,
+        usuario: user.usuario,
+        email: user.email,
+        senha: user.senha,
+        nascimento: user.nascimento,
+        dataCadastro: user.dataCadastro,
+        foto: user.foto
+    };
+}
+
+async function findAllPublic(offset = 0, limit = 10) {
+    try {
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('offset', sql.Int, offset)
+            .input('limit', sql.Int, limit)
+            .query(`
+                SELECT COUNT(1) AS total FROM Leitor;
+                SELECT id_leitor AS id,
+                       nome_leitor AS nome,
+                       usuario_leitor AS usuario,
+                       foto_perfil AS foto
+                FROM Leitor
+                ORDER BY nome_leitor, usuario_leitor, id_leitor
+                OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
+            `);
+
+        return { items: result.recordsets[1], total: result.recordsets[0][0].total };
+    } catch (error) {
+        console.warn('[Fallback] SQL Server indisponível ao listar leitores; usando users.json.', error.message);
+        const users = fallbackStore.readUsers()
+            .sort((a, b) => a.nome.localeCompare(b.nome) || a.usuario.localeCompare(b.usuario) || a.id.localeCompare(b.id));
+        return {
+            items: users.slice(offset, offset + limit).map(({ id, nome, usuario, foto }) => ({ id, nome, usuario, foto })),
+            total: users.length,
+            source: 'fallback'
+        };
+    }
 }
 
 async function findDuplicate(email, username, transaction) {
@@ -51,21 +92,71 @@ async function findDuplicate(email, username, transaction) {
 }
 
 async function findByIdentifier(identifier) {
-    const pool = await getPool();
-    const result = await pool.request()
-        .input('identifier', sql.VarChar(100), identifier)
-        .query(`${USER_SELECT} WHERE email_leitor = @identifier OR usuario_leitor = @identifier`);
+    try {
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('identifier', sql.VarChar(100), identifier)
+            .query(`${USER_SELECT} WHERE email_leitor = @identifier OR usuario_leitor = @identifier`);
 
-    return result.recordset[0] || null;
+        return result.recordset[0] || null;
+    } catch (error) {
+        console.warn('[Fallback] SQL Server indisponível ao buscar leitor; usando users.json.', error.message);
+        const user = findFallbackUser(identifier);
+        return user ? markFallback(normalizeFallbackUser(user)) : null;
+    }
 }
 
 async function findById(id) {
-    const pool = await getPool();
-    const result = await pool.request()
-        .input('id', sql.VarChar(50), id)
-        .query(`${USER_SELECT} WHERE id_leitor = @id`);
+    try {
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('id', sql.VarChar(50), id)
+            .query(`${USER_SELECT} WHERE id_leitor = @id`);
 
-    return result.recordset[0] || null;
+        return result.recordset[0] || null;
+    } catch (error) {
+        console.warn('[Fallback] SQL Server indisponível ao buscar perfil; usando users.json.', error.message);
+        const user = fallbackStore.readUsers().find((entry) => entry.id === id);
+        return user ? markFallback(normalizeFallbackUser(user)) : null;
+    }
+}
+
+function createFallback(user) {
+    const users = fallbackStore.readUsers();
+    const duplicateEmail = users.some((entry) => entry.email.toLowerCase() === user.email.toLowerCase());
+    const duplicateUsername = users.some((entry) => entry.usuario.toLowerCase() === user.usuario.toLowerCase());
+    if (duplicateEmail || duplicateUsername) {
+        const error = new Error(duplicateEmail ? 'Este email já está cadastrado.' : 'Este nome de usuário já está em uso.');
+        error.status = 409;
+        throw error;
+    }
+
+    users.push(user);
+    fallbackStore.writeUsers(users);
+    return markFallback(normalizeFallbackUser(user));
+}
+
+function updateFallback(id, fields) {
+    const users = fallbackStore.readUsers();
+    const user = users.find((entry) => entry.id === id);
+    if (!user) return null;
+
+    if (Object.prototype.hasOwnProperty.call(fields, 'nome')) user.nome = fields.nome;
+    if (Object.prototype.hasOwnProperty.call(fields, 'nascimento')) user.nascimento = fields.nascimento;
+    if (Object.prototype.hasOwnProperty.call(fields, 'senha')) user.senha = fields.senha;
+
+    fallbackStore.writeUsers(users);
+    return markFallback(normalizeFallbackUser(user));
+}
+
+function removeFallback(id) {
+    const users = fallbackStore.readUsers();
+    const index = users.findIndex((entry) => entry.id === id);
+    if (index < 0) return false;
+
+    users.splice(index, 1);
+    fallbackStore.writeUsers(users);
+    return true;
 }
 
 async function create(user, transaction) {
@@ -108,11 +199,13 @@ async function update(id, fields, transaction) {
         updates.push('senha_leitor = @password');
     }
 
-    if (updates.length) {
-        await request.query(`UPDATE Leitor SET ${updates.join(', ')} WHERE id_leitor = @id`);
-    }
-
-    const result = await request.query(`${USER_SELECT} WHERE id_leitor = @id`);
+    const updateSql = updates.length
+        ? `UPDATE Leitor SET ${updates.join(', ')} WHERE id_leitor = @id;`
+        : '';
+    const result = await request.query(`
+        ${updateSql}
+        ${USER_SELECT} WHERE id_leitor = @id;
+    `);
     return result.recordset[0] || null;
 }
 
@@ -130,4 +223,15 @@ async function remove(id, transaction) {
     return result.recordset.length > 0;
 }
 
-module.exports = { findAllPublic, findDuplicate, findByIdentifier, findById, create, update, remove };
+module.exports = {
+    findAllPublic,
+    findDuplicate,
+    findByIdentifier,
+    findById,
+    create,
+    update,
+    remove,
+    createFallback,
+    updateFallback,
+    removeFallback,
+};

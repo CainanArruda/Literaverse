@@ -4,91 +4,281 @@ GO
 SET XACT_ABORT ON;
 GO
 
-BEGIN TRY
-    BEGIN TRANSACTION;
+CREATE OR ALTER PROCEDURE dbo.usp_Autor_Inserir
+    @nome_autor VARCHAR(100),
+    @email_autor VARCHAR(100) = NULL,
+    @ano_nascimento INT = NULL,
+    @ano_falecimento INT = NULL,
+    @id_autor INT OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
 
-    DECLARE @idAutor INT;
-    SELECT @idAutor = MIN(id_autor)
-    FROM Autor WITH (UPDLOCK, HOLDLOCK)
-    WHERE nome_autor LIKE N'%Guimar%';
+    BEGIN TRY
+        BEGIN TRANSACTION;
 
-    IF @idAutor IS NULL
-    BEGIN
-        INSERT INTO Autor (nome_autor, ano_nascimento, ano_falecimento)
-        VALUES (N'Rosa, João Guimarães', 1908, 1967);
-        SET @idAutor = CONVERT(INT, SCOPE_IDENTITY());
-    END;
+        INSERT INTO Autor (nome_autor, email_autor, ano_nascimento, ano_falecimento)
+        VALUES (@nome_autor, @email_autor, @ano_nascimento, @ano_falecimento);
+        SET @id_autor = CONVERT(INT, SCOPE_IDENTITY());
 
-    IF NOT EXISTS (SELECT 1 FROM Obra WITH (UPDLOCK, HOLDLOCK) WHERE id_obra = 99001)
-    BEGIN
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Autor_Atualizar
+    @id_autor INT,
+    @nome_autor VARCHAR(100),
+    @email_autor VARCHAR(100),
+    @ano_nascimento INT,
+    @ano_falecimento INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        UPDATE Autor
+        SET nome_autor = @nome_autor,
+            email_autor = @email_autor,
+            ano_nascimento = @ano_nascimento,
+            ano_falecimento = @ano_falecimento
+        WHERE id_autor = @id_autor;
+
+        IF @@ROWCOUNT = 0 THROW 51001, N'Autor não encontrado.', 1;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Autor_Excluir
+    @id_autor INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        IF NOT EXISTS (SELECT 1 FROM Autor WITH (UPDLOCK, HOLDLOCK) WHERE id_autor = @id_autor)
+            THROW 51002, N'Autor não encontrado.', 1;
+        IF EXISTS (SELECT 1 FROM Rascunho WHERE id_autor = @id_autor)
+            THROW 51003, N'Autor vinculado a rascunhos não pode ser excluído.', 1;
+
+        DELETE FROM Escrever WHERE id_autor = @id_autor;
+        DELETE FROM Autor WHERE id_autor = @id_autor;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Obra_Inserir
+    @id_obra INT,
+    @nome_obra VARCHAR(255),
+    @descricao_obra VARCHAR(MAX) = NULL,
+    @sinopse VARCHAR(MAX) = NULL,
+    @faixa_etaria INT = 0,
+    @capa_url VARCHAR(500) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
         INSERT INTO Obra (id_obra, nome_obra, descricao_obra, sinopse, faixa_etaria, capa_url)
-        VALUES (99001, N'Grande Sertão: Veredas', N'Obra-prima do modernismo brasileiro', N'O jagunço Riobaldo narra suas memórias e seu pacto.', 16, NULL);
-    END;
+        VALUES (@id_obra, @nome_obra, @descricao_obra, @sinopse, @faixa_etaria, @capa_url);
 
-    IF NOT EXISTS (SELECT 1 FROM Escrever WITH (UPDLOCK, HOLDLOCK) WHERE id_obra = 99001 AND id_autor = @idAutor)
-    BEGIN
-        INSERT INTO Escrever (id_obra, id_autor) VALUES (99001, @idAutor);
-    END;
-
-    IF NOT EXISTS (SELECT 1 FROM Leitor WITH (UPDLOCK, HOLDLOCK) WHERE id_leitor = 'user_demo_teste')
-    BEGIN
-        INSERT INTO Leitor (id_leitor, nome_leitor, usuario_leitor, email_leitor, senha_leitor, data_nascimento)
-        VALUES ('user_demo_teste', N'Leitor Demonstração', 'leitor_demo', 'demo@literaverse.com', 'hash_senha_123', '2000-05-15');
-    END;
-
-    COMMIT TRANSACTION;
-END TRY
-BEGIN CATCH
-    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
-    THROW;
-END CATCH;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
 GO
 
-BEGIN TRY
-    BEGIN TRANSACTION;
+CREATE OR ALTER PROCEDURE dbo.usp_Obra_Atualizar
+    @id_obra INT,
+    @nome_obra VARCHAR(255),
+    @descricao_obra VARCHAR(MAX),
+    @sinopse VARCHAR(MAX),
+    @faixa_etaria INT,
+    @capa_url VARCHAR(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
 
-    UPDATE Obra
-    SET faixa_etaria = 18,
-        sinopse = N'Sinopse atualizada: Obra clássica com reflexões existenciais e o amor por Diadorim.'
-    WHERE id_obra = 99001;
-    IF @@ROWCOUNT = 0 THROW 50001, N'Obra de demonstração não encontrada para atualização.', 1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
 
-    UPDATE Leitor
-    SET nome_leitor = N'Leitor Demonstração Atualizado',
-        data_nascimento = '1999-12-31'
-    WHERE id_leitor = 'user_demo_teste';
-    IF @@ROWCOUNT = 0 THROW 50002, N'Leitor de demonstração não encontrado para atualização.', 1;
+        UPDATE Obra
+        SET nome_obra = @nome_obra,
+            descricao_obra = @descricao_obra,
+            sinopse = @sinopse,
+            faixa_etaria = @faixa_etaria,
+            capa_url = @capa_url
+        WHERE id_obra = @id_obra;
 
-    COMMIT TRANSACTION;
-END TRY
-BEGIN CATCH
-    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
-    THROW;
-END CATCH;
+        IF @@ROWCOUNT = 0 THROW 51011, N'Obra não encontrada.', 1;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
 GO
 
-SELECT id_obra, nome_obra, faixa_etaria, sinopse FROM Obra WHERE id_obra = 99001;
-SELECT id_leitor, nome_leitor, data_nascimento FROM Leitor WHERE id_leitor = 'user_demo_teste';
+CREATE OR ALTER PROCEDURE dbo.usp_Obra_Excluir
+    @id_obra INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        IF NOT EXISTS (SELECT 1 FROM Obra WITH (UPDLOCK, HOLDLOCK) WHERE id_obra = @id_obra)
+            THROW 51012, N'Obra não encontrada.', 1;
+        IF EXISTS (SELECT 1 FROM Rascunho WHERE id_obra = @id_obra)
+            THROW 51013, N'Obra vinculada a rascunhos não pode ser excluída.', 1;
+
+        DELETE FROM Ler WHERE id_obra = @id_obra;
+        DELETE FROM Obra_genero WHERE id_obra = @id_obra;
+        DELETE FROM Escrever WHERE id_obra = @id_obra;
+        DELETE FROM Obra WHERE id_obra = @id_obra;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
 GO
 
-BEGIN TRY
-    BEGIN TRANSACTION;
+CREATE OR ALTER PROCEDURE dbo.usp_Leitor_Inserir
+    @id_leitor VARCHAR(50),
+    @nome_leitor VARCHAR(100),
+    @usuario_leitor VARCHAR(50),
+    @email_leitor VARCHAR(100),
+    @senha_leitor VARCHAR(255),
+    @data_nascimento DATE = NULL,
+    @foto_perfil VARCHAR(500) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
 
-    DELETE FROM Rascunho WHERE id_obra = 99001;
-    DELETE FROM Ler WHERE id_obra = 99001;
-    DELETE FROM Obra_genero WHERE id_obra = 99001;
-    DELETE FROM Escrever WHERE id_obra = 99001;
-    DELETE FROM Obra WHERE id_obra = 99001;
+    BEGIN TRY
+        BEGIN TRANSACTION;
 
-    DELETE FROM Ler WHERE id_leitor = 'user_demo_teste';
-    DELETE FROM Leitor WHERE id_leitor = 'user_demo_teste';
+        INSERT INTO Leitor (id_leitor, nome_leitor, usuario_leitor, email_leitor,
+                            senha_leitor, data_nascimento, foto_perfil)
+        VALUES (@id_leitor, @nome_leitor, @usuario_leitor, @email_leitor,
+                @senha_leitor, @data_nascimento, @foto_perfil);
 
-    COMMIT TRANSACTION;
-END TRY
-BEGIN CATCH
-    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
-    THROW;
-END CATCH;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Leitor_Atualizar
+    @id_leitor VARCHAR(50),
+    @nome_leitor VARCHAR(100),
+    @usuario_leitor VARCHAR(50),
+    @email_leitor VARCHAR(100),
+    @senha_leitor VARCHAR(255),
+    @data_nascimento DATE,
+    @foto_perfil VARCHAR(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        UPDATE Leitor
+        SET nome_leitor = @nome_leitor,
+            usuario_leitor = @usuario_leitor,
+            email_leitor = @email_leitor,
+            senha_leitor = @senha_leitor,
+            data_nascimento = @data_nascimento,
+            foto_perfil = @foto_perfil
+        WHERE id_leitor = @id_leitor;
+
+        IF @@ROWCOUNT = 0 THROW 51021, N'Leitor não encontrado.', 1;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_Leitor_Excluir
+    @id_leitor VARCHAR(50)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        IF NOT EXISTS (SELECT 1 FROM Leitor WITH (UPDLOCK, HOLDLOCK) WHERE id_leitor = @id_leitor)
+            THROW 51022, N'Leitor não encontrado.', 1;
+
+        DELETE FROM Ler WHERE id_leitor = @id_leitor;
+        DELETE FROM Leitor WHERE id_leitor = @id_leitor;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- Exemplos de uso, com valores fornecidos pelo chamador:
+-- DECLARE @novoIdAutor INT;
+-- EXEC dbo.usp_Autor_Inserir @nome_autor = @nome, @id_autor = @novoIdAutor OUTPUT;
+-- EXEC dbo.usp_Autor_Atualizar @id_autor = @id, @nome_autor = @nome, @email_autor = @email, @ano_nascimento = @nascimento, @ano_falecimento = @falecimento;
+-- EXEC dbo.usp_Autor_Excluir @id_autor = @id;
+-- EXEC dbo.usp_Obra_Inserir @id_obra = @id, @nome_obra = @titulo;
+-- EXEC dbo.usp_Obra_Atualizar @id_obra = @id, @nome_obra = @titulo, @descricao_obra = @descricao, @sinopse = @sinopse, @faixa_etaria = @idade, @capa_url = @capa;
+-- EXEC dbo.usp_Obra_Excluir @id_obra = @id;
+-- EXEC dbo.usp_Leitor_Inserir @id_leitor = @id, @nome_leitor = @nome, @usuario_leitor = @usuario, @email_leitor = @email, @senha_leitor = @hash;
+-- EXEC dbo.usp_Leitor_Atualizar @id_leitor = @id, @nome_leitor = @nome, @usuario_leitor = @usuario, @email_leitor = @email, @senha_leitor = @hash, @data_nascimento = @nascimento, @foto_perfil = @foto;
+-- EXEC dbo.usp_Leitor_Excluir @id_leitor = @id;
 GO
 
 SELECT
@@ -144,3 +334,4 @@ LEFT JOIN Escrever e ON e.id_obra = o.id_obra
 LEFT JOIN Autor a ON a.id_autor = e.id_autor
 ORDER BY o.nome_obra, o.id_obra, a.nome_autor;
 GO
+

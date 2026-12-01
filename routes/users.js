@@ -5,6 +5,7 @@ const userRepository = require('../repositories/userRepository');
 const authMiddleware = require('../middleware/auth');
 const transactionMiddleware = require('../middleware/transaction');
 const { parsePagination, paginatedResponse } = require('../utils/pagination');
+const { canSafelyFallbackWrite } = require('../utils/databaseErrors');
 
 function hashPassword(password) {
     return crypto.createHash('sha256').update(password).digest('hex');
@@ -16,6 +17,7 @@ router.get('/', async (req, res) => {
 
     try {
         const result = await userRepository.findAllPublic(page.offset, page.limit);
+        if (result.source === 'fallback') res.set('X-Data-Source', 'local-fallback');
         return res.status(200).json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
         console.error('[API Users] Erro ao consultar leitores no SQL Server:', err);
@@ -32,6 +34,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
+        if (user._fallback) res.set('X-Data-Source', 'local-fallback');
         const { senha, ...userSemSenha } = user;
         res.status(200).json(userSemSenha);
     } catch (err) {
@@ -49,15 +52,30 @@ router.put('/profile', authMiddleware, transactionMiddleware, async (req, res) =
         if (nascimento) fields.nascimento = nascimento;
         if (typeof senha === 'string' && senha.trim()) fields.senha = hashPassword(senha);
 
-        const usuarioAtualizado = await req.withTransaction((transaction) =>
-            userRepository.update(req.user.id, fields, transaction)
-        );
+        let usuarioAtualizado;
+        let usingFallback = false;
+        try {
+            usuarioAtualizado = await req.withTransaction((transaction) =>
+                userRepository.update(req.user.id, fields, transaction)
+            );
+        } catch (error) {
+            if (!canSafelyFallbackWrite(error)) throw error;
+
+            console.warn('[Fallback] SQL Server indisponível ao atualizar perfil; usando users.json.');
+            usuarioAtualizado = userRepository.updateFallback(req.user.id, fields);
+            usingFallback = Boolean(usuarioAtualizado);
+        }
         if (!usuarioAtualizado) {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
+        if (usingFallback) res.set('X-Data-Source', 'local-fallback');
         res.status(200).json({
             message: 'Perfil atualizado com sucesso.',
+            ...(usingFallback ? {
+                storage: 'local-fallback',
+                warning: 'SQL Server indisponível; alteração salva somente em users.json.'
+            } : {}),
             user: {
                 id: usuarioAtualizado.id,
                 nome: usuarioAtualizado.nome,
@@ -74,14 +92,31 @@ router.put('/profile', authMiddleware, transactionMiddleware, async (req, res) =
 // Excluir Conta do Usuário Autenticado
 router.delete('/profile', authMiddleware, transactionMiddleware, async (req, res) => {
     try {
-        const removed = await req.withTransaction((transaction) =>
-            userRepository.remove(req.user.id, transaction)
-        );
+        let removed;
+        let usingFallback = false;
+        try {
+            removed = await req.withTransaction((transaction) =>
+                userRepository.remove(req.user.id, transaction)
+            );
+        } catch (error) {
+            if (!canSafelyFallbackWrite(error)) throw error;
+
+            console.warn('[Fallback] SQL Server indisponível ao excluir perfil; usando users.json.');
+            removed = userRepository.removeFallback(req.user.id);
+            usingFallback = removed;
+        }
         if (!removed) {
             return res.status(404).json({ message: 'Usuário não encontrado.' });
         }
 
-        res.status(200).json({ message: 'Conta excluída com sucesso.' });
+        if (usingFallback) res.set('X-Data-Source', 'local-fallback');
+        res.status(200).json({
+            message: 'Conta excluída com sucesso.',
+            ...(usingFallback ? {
+                storage: 'local-fallback',
+                warning: 'SQL Server indisponível; conta excluída somente de users.json.'
+            } : {})
+        });
     } catch (err) {
         console.error(err);
         res.status(500).json({ message: 'Erro ao excluir conta.' });

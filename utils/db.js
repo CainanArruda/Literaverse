@@ -1,4 +1,9 @@
-const fs = require('fs');
+module.exports = require('../database/connections');
+
+/*
+ABAIXO HÁ A CONEXÃO ANTIGA. MANTIDA APENAS EM CASO DE CORREÇÃO EMERGENCIAL NECESSÁRIA.
+
+ const fs = require('fs');
 const path = require('path');
 
 class DatabaseConnection {
@@ -51,5 +56,5 @@ instance.sql = sql;
 instance.getPool = getPool;
 instance.connectDatabase = connectDatabase;
 
-module.exports = instance;
+module.exports = instance;*/
 

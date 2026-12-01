@@ -3,7 +3,8 @@ const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const userRepository = require('../repositories/userRepository');
-const { readUsers, writeUsers } = require('../utils/db');
+const fallbackStore = require('../utils/fallbackStore');
+const { canSafelyFallbackWrite } = require('../utils/databaseErrors');
 const UserFactory = require('../utils/userFactory');
 const transactionMiddleware = require('../middleware/transaction');
 
@@ -24,6 +25,7 @@ router.post('/register', transactionMiddleware, async (req, res) => {
 
         const hashedPassword = hashPassword(senha);
         const novoUsuario = UserFactory.createUser(nome, normalizedUsername, normalizedEmail, nascimento, hashedPassword);
+        let usingFallback = false;
 
         try {
             await req.withTransaction(async (transaction) => {
@@ -42,21 +44,37 @@ router.post('/register', transactionMiddleware, async (req, res) => {
                 await userRepository.create(novoUsuario, transaction);
             });
         } catch (error) {
-            if (error.status === 400) {
+            if (error.status) {
                 return res.status(error.status).json({ message: error.message });
             }
-            console.error('[API Auth] Erro ao registrar usuário no SQL Server:', error);
-            return res.status(500).json({ message: 'Erro ao registrar usuário.' });
+            if (!canSafelyFallbackWrite(error)) {
+                console.error('[API Auth] Erro ao registrar usuário no SQL Server:', error);
+                return res.status(500).json({ message: 'Erro ao registrar usuário.' });
+            }
+
+            console.warn('[Fallback] SQL Server indisponível durante o cadastro; salvando em users.json.');
+            try {
+                userRepository.createFallback(novoUsuario);
+                usingFallback = true;
+            } catch (fallbackError) {
+                if (fallbackError.status) {
+                    return res.status(fallbackError.status).json({ message: fallbackError.message });
+                }
+                console.error('[Fallback] Não foi possível salvar o cadastro em users.json:', fallbackError);
+                return res.status(500).json({ message: 'Não foi possível registrar o usuário no banco SQL nem no armazenamento local.' });
+            }
         }
 
-        try {
-            const users = readUsers();
-            if (!users.some((u) => u.id === novoUsuario.id || u.email === novoUsuario.email)) {
-                users.push(novoUsuario);
-                writeUsers(users);
+        if (!usingFallback) {
+            try {
+                const users = fallbackStore.readUsers();
+                if (!users.some((u) => u.id === novoUsuario.id || u.email === novoUsuario.email)) {
+                    users.push(novoUsuario);
+                    fallbackStore.writeUsers(users);
+                }
+            } catch (jsonErr) {
+                console.warn('[Fallback] Usuário registrado no SQL, mas não sincronizado em users.json:', jsonErr.message);
             }
-        } catch (jsonErr) {
-            console.warn('[API Auth] Aviso ao sincronizar users.json:', jsonErr.message);
         }
 
         const token = jwt.sign(
@@ -67,6 +85,10 @@ router.post('/register', transactionMiddleware, async (req, res) => {
 
         return res.status(201).json({
             token,
+            ...(usingFallback ? {
+                storage: 'local-fallback',
+                warning: 'SQL Server indisponível; usuário salvo somente em users.json.'
+            } : {}),
             user: {
                 id: novoUsuario.id,
                 nome: novoUsuario.nome,
@@ -89,20 +111,7 @@ router.post('/login', async (req, res) => {
         }
 
         const normalizedIdentifier = email.toLowerCase().trim();
-        let usuarioEncontrado = null;
-
-        try {
-            usuarioEncontrado = await userRepository.findByIdentifier(normalizedIdentifier);
-        } catch (sqlErr) {
-            console.warn('[API Auth] Aviso ao buscar usuário no SQL Server:', sqlErr.message);
-        }
-
-        if (!usuarioEncontrado) {
-            const users = readUsers();
-            usuarioEncontrado = users.find(
-                (u) => u.email === normalizedIdentifier || u.usuario === normalizedIdentifier
-            );
-        }
+        const usuarioEncontrado = await userRepository.findByIdentifier(normalizedIdentifier);
 
         if (!usuarioEncontrado) {
             return res.status(400).json({ message: 'Usuário não encontrado.' });
@@ -128,6 +137,7 @@ router.post('/login', async (req, res) => {
 
         return res.status(200).json({
             token,
+            ...(usuarioEncontrado._fallback ? { storage: 'local-fallback' } : {}),
             user: {
                 id: userId,
                 nome: userNome,

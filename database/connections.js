@@ -2,7 +2,7 @@ const path = require('path');
 const sql = require('mssql');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
-
+ 
 function readBoolean(env, name, defaultValue) {
     const value = env[name];
     if (value === undefined || value.trim() === '') return defaultValue;
