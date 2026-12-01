@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
     if (page.error) return res.status(400).json({ message: page.error });
 
     try {
-        const result = await authorRepository.findPage(page.offset, page.limit);
+        const result = await authorRepository.findAuthorsPage(page.offset, page.limit);
         if (result.source === 'fallback') res.set('X-Data-Source', 'local-fallback');
         return res.json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
