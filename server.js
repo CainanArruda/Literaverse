@@ -46,17 +46,13 @@ app.use((err, req, res, next) => {
 async function startServer() {
     try {
         await connectDatabase();
-        console.log('[SQL Server] Conexão estabelecida.');
     } catch (err) {
-        console.warn(
-            `[SQL Server] Não foi possível conectar: ${err.message}. O servidor será iniciado usando os fallbacks disponíveis.`
-        );
+        console.warn(`[SQL Server] Conexão indisponível; iniciando em modo de contingência: ${err.message}`);
     }
 
     const server = app.listen(PORT, () => {
         console.log(`Servidor rodando em http://localhost:${PORT}`);
     });
-
     server.on('error', (err) => {
         if (err.code === 'EADDRINUSE') {
             console.error(`A porta ${PORT} já está em uso. Encerre o servidor existente (Ctrl+C) ou rode npm run start:3001.`);
@@ -68,5 +64,6 @@ async function startServer() {
 }
 
 startServer();
+
 
 
