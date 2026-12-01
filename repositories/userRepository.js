@@ -1,5 +1,6 @@
 const { sql, getPool } = require('../utils/db');
 const fallbackStore = require('../utils/fallbackStore');
+const { isDatabaseUnavailable } = require('../utils/databaseErrors');
 
 function requireTransaction(transaction) {
     if (!transaction) {
@@ -51,21 +52,54 @@ async function findAllPublic(offset = 0, limit = 10) {
     try {
         const pool = await getPool();
         const result = await pool.request()
-            .input('offset', sql.Int, offset)
-            .input('limit', sql.Int, limit)
             .query(`
-                SELECT COUNT(1) AS total FROM Leitor;
                 SELECT id_leitor AS id,
                        nome_leitor AS nome,
                        usuario_leitor AS usuario,
+                       email_leitor AS email,
                        foto_perfil AS foto
                 FROM Leitor
                 ORDER BY nome_leitor, usuario_leitor, id_leitor
-                OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
             `);
 
-        return { items: result.recordsets[1], total: result.recordsets[0][0].total };
+        const usersByIdentity = new Map();
+        const identityKeys = (user) => [
+            user.id ? `id:${String(user.id).toLowerCase()}` : null,
+            user.email ? `email:${String(user.email).toLowerCase()}` : null,
+            user.usuario ? `username:${String(user.usuario).toLowerCase()}` : null
+        ].filter(Boolean);
+
+        for (const user of result.recordset) {
+            for (const key of identityKeys(user)) usersByIdentity.set(key, user);
+        }
+
+        let fallbackAdded = false;
+        for (const user of fallbackStore.readUsers()) {
+            const keys = identityKeys(user);
+            if (keys.some((key) => usersByIdentity.has(key))) continue;
+
+            const publicUser = {
+                id: user.id,
+                nome: user.nome,
+                usuario: user.usuario,
+                foto: user.foto
+            };
+            for (const key of identityKeys(user)) usersByIdentity.set(key, publicUser);
+            fallbackAdded = true;
+        }
+
+        const users = Array.from(new Set(usersByIdentity.values()))
+            .map(({ id, nome, usuario, foto }) => ({ id, nome, usuario, foto }))
+            .sort((a, b) => a.nome.localeCompare(b.nome) || a.usuario.localeCompare(b.usuario) || a.id.localeCompare(b.id));
+        return {
+            items: users.slice(offset, offset + limit),
+            total: users.length,
+            ...(fallbackAdded || result.recordset.length === 0
+                ? { source: fallbackAdded ? 'combined' : 'fallback' }
+                : {})
+        };
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] SQL Server indisponível ao listar leitores; usando users.json.', error.message);
         const users = fallbackStore.readUsers()
             .sort((a, b) => a.nome.localeCompare(b.nome) || a.usuario.localeCompare(b.usuario) || a.id.localeCompare(b.id));
@@ -98,8 +132,11 @@ async function findByIdentifier(identifier) {
             .input('identifier', sql.VarChar(100), identifier)
             .query(`${USER_SELECT} WHERE email_leitor = @identifier OR usuario_leitor = @identifier`);
 
-        return result.recordset[0] || null;
+        if (result.recordset[0]) return result.recordset[0];
+        const fallbackUser = findFallbackUser(identifier);
+        return fallbackUser ? markFallback(normalizeFallbackUser(fallbackUser)) : null;
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] SQL Server indisponível ao buscar leitor; usando users.json.', error.message);
         const user = findFallbackUser(identifier);
         return user ? markFallback(normalizeFallbackUser(user)) : null;
@@ -113,8 +150,11 @@ async function findById(id) {
             .input('id', sql.VarChar(50), id)
             .query(`${USER_SELECT} WHERE id_leitor = @id`);
 
-        return result.recordset[0] || null;
+        if (result.recordset[0]) return result.recordset[0];
+        const fallbackUser = fallbackStore.readUsers().find((entry) => entry.id === id);
+        return fallbackUser ? markFallback(normalizeFallbackUser(fallbackUser)) : null;
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] SQL Server indisponível ao buscar perfil; usando users.json.', error.message);
         const user = fallbackStore.readUsers().find((entry) => entry.id === id);
         return user ? markFallback(normalizeFallbackUser(user)) : null;
@@ -194,44 +234,4 @@ async function update(id, fields, transaction) {
         updates.push('data_nascimento = @birthDate');
     }
 
-    if (fields.senha) {
-        request.input('password', sql.VarChar(255), fields.senha);
-        updates.push('senha_leitor = @password');
-    }
-
-    const updateSql = updates.length
-        ? `UPDATE Leitor SET ${updates.join(', ')} WHERE id_leitor = @id;`
-        : '';
-    const result = await request.query(`
-        ${updateSql}
-        ${USER_SELECT} WHERE id_leitor = @id;
-    `);
-    return result.recordset[0] || null;
-}
-
-async function remove(id, transaction) {
-    requireTransaction(transaction);
-    const result = await transaction.request()
-        .input('id', sql.VarChar(50), id)
-        .query(`
-            DELETE FROM Ler WHERE id_leitor = @id;
-            DELETE FROM Leitor
-            OUTPUT DELETED.id_leitor AS id
-            WHERE id_leitor = @id;
-        `);
-
-    return result.recordset.length > 0;
-}
-
-module.exports = {
-    findAllPublic,
-    findDuplicate,
-    findByIdentifier,
-    findById,
-    create,
-    update,
-    remove,
-    createFallback,
-    updateFallback,
-    removeFallback,
-};
+  
