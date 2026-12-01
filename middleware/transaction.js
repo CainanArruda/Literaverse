@@ -15,22 +15,35 @@ function createTransactionMiddleware(database) {
             transactionInProgress = true;
             let transaction;
             let transactionStarted = false;
+            let transactionPhase = 'connect';
 
             try {
                 const pool = await connection.getPool();
                 transaction = new connection.sql.Transaction(pool);
+                transactionPhase = 'begin';
                 await transaction.begin(connection.sql.ISOLATION_LEVEL.SERIALIZABLE);
                 transactionStarted = true;
 
+                transactionPhase = 'work';
                 const result = await work(transaction);
+                transactionPhase = 'commit';
                 await transaction.commit();
                 transactionStarted = false;
                 return result;
             } catch (error) {
+                if (error && typeof error === 'object') {
+                    error.transactionPhase = transactionPhase;
+                }
                 if (transactionStarted) {
                     try {
                         await transaction.rollback();
+                        if (error && typeof error === 'object') {
+                            error.rollbackSucceeded = true;
+                        }
                     } catch (rollbackError) {
+                        if (error && typeof error === 'object') {
+                            error.rollbackSucceeded = false;
+                        }
                         console.error('[Database] Erro ao reverter transação:', rollbackError);
                     }
                 }
@@ -54,3 +67,4 @@ function transactionMiddleware(req, res, next) {
 
 module.exports = transactionMiddleware;
 module.exports.createTransactionMiddleware = createTransactionMiddleware;
+
