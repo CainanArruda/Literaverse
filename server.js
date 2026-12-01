@@ -46,21 +46,25 @@ app.use((err, req, res, next) => {
 async function startServer() {
     try {
         await connectDatabase();
-        const server = app.listen(PORT, () => {
-            console.log(`Servidor rodando em http://localhost:${PORT}`);
-        });
-        server.on('error', (err) => {
-            if (err.code === 'EADDRINUSE') {
-                console.error(`A porta ${PORT} já está em uso. Encerre o servidor existente (Ctrl+C) ou rode npm run start:3001.`);
-            } else {
-                console.error(`Não foi possível iniciar o servidor na porta ${PORT}: ${err.message}`);
-            }
-            process.exitCode = 1;
-        });
+        console.log('[SQL Server] Conexão estabelecida.');
     } catch (err) {
-        console.error(`Não foi possível conectar ao SQL Server: ${err.message}`);
-        process.exitCode = 1;
+        console.warn(
+            `[SQL Server] Não foi possível conectar: ${err.message}. O servidor será iniciado usando os fallbacks disponíveis.`
+        );
     }
+
+    const server = app.listen(PORT, () => {
+        console.log(`Servidor rodando em http://localhost:${PORT}`);
+    });
+
+    server.on('error', (err) => {
+        if (err.code === 'EADDRINUSE') {
+            console.error(`A porta ${PORT} já está em uso. Encerre o servidor existente (Ctrl+C) ou rode npm run start:3001.`);
+        } else {
+            console.error(`Não foi possível iniciar o servidor na porta ${PORT}: ${err.message}`);
+        }
+        process.exitCode = 1;
+    });
 }
 
 startServer();
