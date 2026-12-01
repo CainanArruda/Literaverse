@@ -271,4 +271,80 @@ async function remove(id, transaction) {
     return result.recordset[0] || null;
 }
 
-module.exports = { findAll, findPage, findById, create, update, remove };
+async function findAuthorsPage(offset, limit) {
+    try {
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('offset', sql.Int, offset)
+            .input('limit', sql.Int, limit)
+            .query(`
+                SELECT COUNT(1) AS total FROM Autor;
+
+                SELECT a.id_autor AS id,
+                       a.nome_autor AS nome,
+                       a.email_autor AS email,
+                       a.ano_nascimento AS anoNascimento,
+                       a.ano_falecimento AS anoFalecimento,
+                       COUNT(DISTINCT e.id_obra) AS quantidadeObras
+                FROM Autor a
+                LEFT JOIN Escrever e ON e.id_autor = a.id_autor
+                GROUP BY a.id_autor, a.nome_autor, a.email_autor,
+                         a.ano_nascimento, a.ano_falecimento
+                ORDER BY a.nome_autor, a.id_autor
+                OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY;
+            `);
+
+        return {
+            items: result.recordsets[1],
+            total: result.recordsets[0][0].total
+        };
+    } catch (error) {
+        console.warn(
+            '[Fallback] Falha ao consultar autores no SQL Server; extraindo de books_fallback.json.',
+            error.message
+        );
+
+        const authorsByName = new Map();
+
+        for (const book of fallbackStore.readBooks()) {
+            const authors = Array.isArray(book.authors) ? book.authors : [];
+
+            for (const author of authors) {
+                if (!author || typeof author.name !== 'string' || !author.name.trim()) continue;
+
+                const name = author.name.trim();
+                const key = name.toLocaleLowerCase('pt-BR');
+                const entry = authorsByName.get(key) || {
+                    id: null,
+                    nome: name,
+                    email: null,
+                    anoNascimento: author.birth_year ?? null,
+                    anoFalecimento: author.death_year ?? null,
+                    quantidadeObras: 0
+                };
+
+                entry.quantidadeObras += 1;
+                authorsByName.set(key, entry);
+            }
+        }
+
+        const authors = Array.from(authorsByName.values())
+            .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+        return {
+            items: authors.slice(offset, offset + limit),
+            total: authors.length,
+            source: 'fallback'
+        };
+    }
+}
+
+module.exports = {
+    findAll,
+    findPage,
+    findAuthorsPage,
+    findById,
+    create,
+    update,
+    remove
+};
