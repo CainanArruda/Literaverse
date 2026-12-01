@@ -55,6 +55,8 @@ test('middleware rolls back failed work and preserves its error', async () => {
     }), failure);
 
     assert.deepEqual(calls.map(([name]) => name), ['next', 'create', 'begin', 'rollback']);
+    assert.equal(failure.transactionPhase, 'work');
+    assert.equal(failure.rollbackSucceeded, true);
 });
 
 test('middleware rejects work that is not a function', async () => {
