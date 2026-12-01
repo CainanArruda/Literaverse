@@ -18,6 +18,7 @@ router.get('/', async (req, res) => {
     try {
         const result = await userRepository.findAllPublic(page.offset, page.limit);
         if (result.source === 'fallback') res.set('X-Data-Source', 'local-fallback');
+        if (result.source === 'combined') res.set('X-Data-Source', 'sql+fallback');
         return res.status(200).json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
         console.error('[API Users] Erro ao consultar leitores no SQL Server:', err);
@@ -123,4 +124,4 @@ router.delete('/profile', authMiddleware, transactionMiddleware, async (req, res
     }
 });
 
-module.exports = router;
+
