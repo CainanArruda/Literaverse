@@ -84,7 +84,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const primeiro = total === 0 ? 0 : offset + 1;
             const ultimo = offset + pagina.results.length;
             intervalo.textContent = `${primeiro}–${ultimo} de ${total}`;
-            status.textContent = total === 0 ? 'Nenhum registro encontrado.' : '';
+            status.textContent = total === 0
+                ? 'Nenhum registro encontrado nas fontes disponíveis.'
+                : pagina.source === 'combined' || pagina.source === 'fallback'
+                    ? 'Incluindo registros locais de fallback.'
+                    : '';
             anterior.disabled = !pagina.pagination.hasPrevious;
             proximo.disabled = !pagina.pagination.hasNext;
         } catch (error) {
@@ -98,21 +102,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-if (typeof authNotifier !== 'undefined') {
-    authNotifier.subscribe((event) => {
-        if (['login', 'register', 'update', 'delete'].includes(event.action)) {
-            carregarPagina();
-        }
-    });
-}
-
-// Se login/cadastro ocorrer em outra aba, atualiza a listagem de usuários.
-window.addEventListener('storage', (event) => {
-    if (event.key === 'literaverse_token' && recursoAtual === 'users') {
-        carregarPagina();
-    }
-});
-    
     abas.forEach((aba) => {
         aba.addEventListener('click', () => {
             recursoAtual = aba.dataset.recurso;
