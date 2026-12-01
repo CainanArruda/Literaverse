@@ -1,5 +1,6 @@
 const { sql, getPool } = require('../utils/db');
 const fallbackStore = require('../utils/fallbackStore');
+const { isDatabaseUnavailable } = require('../utils/databaseErrors');
 
 const BOOK_SELECT = `
     SELECT o.id_obra AS id,
@@ -107,48 +108,43 @@ async function findAll() {
     try {
         const pool = await getPool();
         const result = await pool.request().query(`${BOOK_SELECT} ORDER BY o.nome_obra, a.nome_autor`);
-        return mapBooks(result.recordset);
+        const sqlBooks = mapBooks(result.recordset);
+        const booksById = new Map(sqlBooks.map((book) => [String(book.id), book]));
+        let fallbackAdded = false;
+
+        for (const fallbackBook of fallbackStore.readBooks().map(mapFallbackBook)) {
+            const id = String(fallbackBook.id);
+            if (!booksById.has(id)) {
+                booksById.set(id, fallbackBook);
+                fallbackAdded = true;
+            }
+        }
+
+        const books = Array.from(booksById.values())
+            .sort((a, b) => a.titulo.localeCompare(b.titulo) || Number(a.id) - Number(b.id));
+        if (fallbackAdded || sqlBooks.length === 0) {
+            Object.defineProperty(books, 'source', { value: fallbackAdded ? 'combined' : 'fallback' });
+        }
+        return books;
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] Falha ao consultar obras no SQL Server; usando books_fallback.json.', error.message);
-        return fallbackStore.readBooks().map(mapFallbackBook);
+        const books = fallbackStore.readBooks().map(mapFallbackBook);
+        Object.defineProperty(books, 'source', { value: 'fallback' });
+        return books;
     }
 }
 
 async function findPage(offset, limit) {
     try {
-        const pool = await getPool();
-        const result = await pool.request()
-            .input('offset', sql.Int, offset)
-            .input('limit', sql.Int, limit)
-            .query(`
-                SELECT COUNT(1) AS total FROM Obra;
-                WITH PaginatedWorks AS (
-                    SELECT id_obra
-                    FROM Obra
-                    ORDER BY nome_obra, id_obra
-                    OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
-                )
-                SELECT o.id_obra AS id,
-                       o.nome_obra AS titulo,
-                       o.descricao_obra AS descricao,
-                       o.sinopse AS sinopse,
-                       o.faixa_etaria AS faixaEtaria,
-                       o.capa_url AS imagem,
-                       a.nome_autor AS nomeAutor,
-                       a.ano_nascimento AS anoNascimento,
-                       a.ano_falecimento AS anoFalecimento
-                FROM PaginatedWorks p
-                JOIN Obra o ON o.id_obra = p.id_obra
-                LEFT JOIN Escrever e ON e.id_obra = o.id_obra
-                LEFT JOIN Autor a ON a.id_autor = e.id_autor
-                ORDER BY o.nome_obra, o.id_obra, a.nome_autor
-            `);
-
+        const books = await findAll();
         return {
-            items: mapBooks(result.recordsets[1]),
-            total: result.recordsets[0][0].total
+            items: books.slice(offset, offset + limit),
+            total: books.length,
+            ...(books.source ? { source: books.source } : {})
         };
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] Falha ao paginar obras no SQL Server; usando books_fallback.json.', error.message);
         const books = fallbackStore.readBooks().map(mapFallbackBook)
             .sort((a, b) => a.titulo.localeCompare(b.titulo) || Number(a.id) - Number(b.id));
@@ -163,8 +159,13 @@ async function findById(id) {
             .input('id', sql.Int, id)
             .query(`${BOOK_SELECT} WHERE o.id_obra = @id ORDER BY a.nome_autor`);
 
-        return mapBooks(result.recordset)[0] || null;
+        const sqlBook = mapBooks(result.recordset)[0];
+        if (sqlBook) return sqlBook;
+
+        const fallbackBook = fallbackStore.readBooks().find((entry) => Number(entry.id) === id);
+        return fallbackBook ? mapFallbackBook(fallbackBook) : null;
     } catch (error) {
+        if (!isDatabaseUnavailable(error)) throw error;
         console.warn('[Fallback] Falha ao buscar obra no SQL Server; usando books_fallback.json.', error.message);
         const book = fallbackStore.readBooks().find((entry) => Number(entry.id) === id);
         return book ? mapFallbackBook(book) : null;
@@ -271,4 +272,3 @@ async function remove(id, transaction) {
     return result.recordset[0] || null;
 }
 
-module.exports = { findAll, findPage, findById, create, update, remove };
