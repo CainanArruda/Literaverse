@@ -1,91 +1,70 @@
 const express = require('express');
 const router = express.Router();
-const bookRepository = require('../repositories/bookRepository');
+const authorRepository = require('../repositories/authorRepository');
 const authMiddleware = require('../middleware/auth');
 const catalogAdminMiddleware = require('../middleware/catalogAdmin');
 const transactionMiddleware = require('../middleware/transaction');
-const { validateBookPayload, validateId } = require('../middleware/catalogValidation');
-const { isDatabaseUnavailable } = require('../utils/databaseErrors');
+const { validateAuthorPayload, validateId } = require('../middleware/catalogValidation');
 const { parsePagination, paginatedResponse } = require('../utils/pagination');
 
-// Rota RESTful para obter as obras cadastradas no SQL Server.
 router.get('/', async (req, res) => {
     const page = parsePagination(req.query);
     if (page.error) return res.status(400).json({ message: page.error });
 
     try {
-        const result = await bookRepository.findPage(page.offset, page.limit);
+        const result = await authorRepository.findPage(page.offset, page.limit);
         if (result.source === 'fallback') res.set('X-Data-Source', 'local-fallback');
         if (result.source === 'combined') res.set('X-Data-Source', 'sql+fallback');
         return res.json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
-        console.error('[API Books] Erro ao consultar obras no SQL Server:', err);
-        return res.status(500).json({ message: 'Erro ao obter obras do banco de dados.' });
+        console.error('[API Authors] Erro ao consultar autores no SQL Server:', err);
+        return res.status(500).json({ message: 'Erro ao obter autores do banco de dados.' });
     }
 });
 
-router.get('/:id', async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
-        return res.status(400).json({ message: 'O identificador da obra é inválido.' });
-    }
-
+router.post('/', authMiddleware, catalogAdminMiddleware, transactionMiddleware, validateAuthorPayload(false), async (req, res) => {
     try {
-        const book = await bookRepository.findById(id);
-        if (!book) {
-            return res.status(404).json({ message: 'Obra não encontrada.' });
-        }
-        if (book._fallback) res.set('X-Data-Source', 'local-fallback');
-        return res.json(book);
-    } catch (err) {
-        console.error('[API Books] Erro ao consultar obra no SQL Server:', err);
-        return res.status(500).json({ message: 'Erro ao obter a obra do banco de dados.' });
-    }
-});
-
-router.post('/', authMiddleware, catalogAdminMiddleware, transactionMiddleware, validateBookPayload(false), async (req, res) => {
-    try {
-        const book = await req.withTransaction((transaction) =>
-            bookRepository.create(req.body, transaction)
+        const author = await req.withTransaction((transaction) =>
+            authorRepository.create(req.body, transaction)
         );
-        return res.status(201).json(book);
+        return res.status(201).json(author);
     } catch (error) {
         if (isDatabaseUnavailable(error)) {
-            return res.status(503).json({ message: 'SQL Server indisponível; obras não podem ser gravadas no fallback somente de leitura.' });
+            return res.status(503).json({ message: 'SQL Server indisponível; autores não podem ser gravados no fallback somente de leitura.' });
         }
-        console.error('[API Books] Erro ao criar obra:', error);
-        return res.status(error.status || 500).json({ message: error.message || 'Erro ao criar obra.' });
+        console.error('[API Authors] Erro ao criar autor:', error);
+        return res.status(error.status || 500).json({ message: error.message || 'Erro ao criar autor.' });
     }
 });
 
-router.put('/:id', authMiddleware, catalogAdminMiddleware, transactionMiddleware, validateId, validateBookPayload(true), async (req, res) => {
+router.put('/:id', authMiddleware, catalogAdminMiddleware, transactionMiddleware, validateId, validateAuthorPayload(true), async (req, res) => {
     try {
-        const book = await req.withTransaction((transaction) =>
-            bookRepository.update(Number(req.params.id), req.body, transaction)
+        const author = await req.withTransaction((transaction) =>
+            authorRepository.update(Number(req.params.id), req.body, transaction)
         );
-        if (!book) return res.status(404).json({ message: 'Obra não encontrada.' });
-        return res.json(book);
+        if (!author) return res.status(404).json({ message: 'Autor não encontrado.' });
+        return res.json(author);
     } catch (error) {
         if (isDatabaseUnavailable(error)) {
-            return res.status(503).json({ message: 'SQL Server indisponível; obras não podem ser alteradas no fallback somente de leitura.' });
+            return res.status(503).json({ message: 'SQL Server indisponível; autores não podem ser alterados no fallback somente de leitura.' });
         }
-        console.error('[API Books] Erro ao atualizar obra:', error);
-        return res.status(error.status || 500).json({ message: error.message || 'Erro ao atualizar obra.' });
+        console.error('[API Authors] Erro ao atualizar autor:', error);
+        return res.status(error.status || 500).json({ message: error.message || 'Erro ao atualizar autor.' });
     }
 });
 
 router.delete('/:id', authMiddleware, catalogAdminMiddleware, transactionMiddleware, validateId, async (req, res) => {
     try {
         const removed = await req.withTransaction((transaction) =>
-            bookRepository.remove(Number(req.params.id), transaction)
+            authorRepository.remove(Number(req.params.id), transaction)
         );
-        if (!removed) return res.status(404).json({ message: 'Obra não encontrada.' });
-        return res.json({ message: 'Obra excluída com sucesso.' });
+        if (!removed) return res.status(404).json({ message: 'Autor não encontrado.' });
+        return res.json({ message: 'Autor excluído com sucesso.' });
     } catch (error) {
         if (isDatabaseUnavailable(error)) {
-            return res.status(503).json({ message: 'SQL Server indisponível; obras não podem ser excluídas do fallback somente de leitura.' });
+            return res.status(503).json({ message: 'SQL Server indisponível; autores não podem ser excluídos do fallback somente de leitura.' });
         }
-        console.error('[API Books] Erro ao excluir obra:', error);
-        return res.status(error.status || 500).json({ message: error.message || 'Erro ao excluir obra.' });
+        console.error('[API Authors] Erro ao excluir autor:', error);
+        return res.status(error.status || 500).json({ message: error.message || 'Erro ao excluir autor.' });
     }
 });
