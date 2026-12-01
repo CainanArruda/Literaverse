@@ -23,5 +23,13 @@ async function obterPaginaDados(recurso, offset, limit) {
         throw new Error(data.message || 'Não foi possível carregar os dados.');
     }
 
-    return data;
+    const dataSource = response.headers.get('X-Data-Source');
+    return {
+        ...data,
+        source: dataSource === 'local-fallback'
+            ? 'fallback'
+            : dataSource === 'sql+fallback'
+                ? 'combined'
+                : null
+    };
 }
