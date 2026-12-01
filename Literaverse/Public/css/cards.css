@@ -32,6 +32,16 @@ body.tema-escuro .cartao-livro:hover {
     transition: transform 0.5s ease;
 }
 
+.imagem-livro-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-principal);
+    color: var(--texto-secundario);
+    font-size: 0.9rem;
+    text-align: center;
+}
+
 .cartao-livro:hover .imagem-livro {
     transform: scale(1.03);
 }
@@ -56,6 +66,7 @@ body.tema-escuro .cartao-livro:hover {
     text-overflow: ellipsis;
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     color: var(--texto);
 }
@@ -317,3 +328,4 @@ body.tema-claro .info-hover {
     pointer-events: auto;
     transform: translateY(0);
 }
+
