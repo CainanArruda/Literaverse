@@ -459,18 +459,18 @@ BEGIN CATCH
     THROW;
 END CATCH;
 GO 
-    */
+*/
 
     
 -- Exemplos de uso, com valores fornecidos pelo chamador:
--- DECLARE @novoIdAutor INT;
--- EXEC dbo.usp_Autor_Inserir @nome_autor = @nome, @id_autor = @novoIdAutor OUTPUT;
+DECLARE @novoIdAutor INT;
+EXEC dbo.usp_Autor_Inserir @nome_autor = @nome, @id_autor = @novoIdAutor OUTPUT;
 -- EXEC dbo.usp_Autor_Atualizar @id_autor = @id, @nome_autor = @nome, @email_autor = @email, @ano_nascimento = @nascimento, @ano_falecimento = @falecimento;
 -- EXEC dbo.usp_Autor_Excluir @id_autor = @id;
--- EXEC dbo.usp_Obra_Inserir @id_obra = @id, @nome_obra = @titulo;
+EXEC dbo.usp_Obra_Inserir @id_obra = @id, @nome_obra = @titulo;
 -- EXEC dbo.usp_Obra_Atualizar @id_obra = @id, @nome_obra = @titulo, @descricao_obra = @descricao, @sinopse = @sinopse, @faixa_etaria = @idade, @capa_url = @capa;
 -- EXEC dbo.usp_Obra_Excluir @id_obra = @id;
--- EXEC dbo.usp_Leitor_Inserir @id_leitor = @id, @nome_leitor = @nome, @usuario_leitor = @usuario, @email_leitor = @email, @senha_leitor = @hash;
+EXEC dbo.usp_Leitor_Inserir @id_leitor = @id, @nome_leitor = @nome, @usuario_leitor = @usuario, @email_leitor = @email, @senha_leitor = @hash;
 -- EXEC dbo.usp_Leitor_Atualizar @id_leitor = @id, @nome_leitor = @nome, @usuario_leitor = @usuario, @email_leitor = @email, @senha_leitor = @hash, @data_nascimento = @nascimento, @foto_perfil = @foto;
 -- EXEC dbo.usp_Leitor_Excluir @id_leitor = @id;
 GO
