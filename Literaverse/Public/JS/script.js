@@ -164,13 +164,8 @@ async function carregarLivrosDaAPI() {
     }
 
     try {
-        const usarUrlAbsoluta = (window.location.port && window.location.port !== '3000') || window.location.protocol === 'file:';
-        const baseUrl = usarUrlAbsoluta ? 'http://localhost:3000' : '';
-        const response = await fetch(`${baseUrl}/api/books`);
-        if (!response.ok) {
-            throw new Error(`A resposta da API não foi OK: ${response.statusText}`);
-        }
-        const data = await response.json();
+        const livrosAtualizados = await obterLivros();
+        const data = { results: livrosAtualizados };
 
         try {
             localStorage.setItem('literaverse_books_cache', JSON.stringify(data));
@@ -209,69 +204,74 @@ function renderizarLivrosDaAPI(data, container) {
         const authorName = book.autor || (book.authors && book.authors.length > 0 ? book.authors[0].name : 'Autor desconhecido');
         const title = book.titulo || book.title || 'Sem título';
 
+        const article = document.createElement('article');
+        article.className = 'cartao-livro';
+
+        const link = document.createElement('a');
+        link.href = 'detalhe-livro.html';
+        link.style.textDecoration = 'none';
+        link.style.color = 'inherit';
+        link.style.position = 'relative';
+
         if (coverUrl) {
-            const article = document.createElement('article');
-            article.className = 'cartao-livro';
-
-            const link = document.createElement('a');
-            link.href = 'detalhe-livro.html';
-            link.style.textDecoration = 'none';
-            link.style.color = 'inherit';
-            link.style.position = 'relative';
-
             const img = document.createElement('img');
             img.src = coverUrl;
             img.alt = `Capa do livro ${title}`;
             img.className = 'imagem-livro';
             img.loading = 'lazy';
-
-            const infoHover = document.createElement('div');
-            infoHover.className = 'info-hover';
-
-            const hoverTitle = document.createElement('h4');
-            hoverTitle.className = 'fonte-titulo';
-            hoverTitle.style.fontSize = '1.15rem';
-            hoverTitle.style.marginBottom = '0.35rem';
-            hoverTitle.textContent = title;
-
-            const hoverAuthor = document.createElement('p');
-            hoverAuthor.style.fontSize = '0.85rem';
-            hoverAuthor.style.opacity = '0.85';
-            hoverAuthor.style.margin = '0';
-            hoverAuthor.textContent = authorName;
-
-            const hoverTag = document.createElement('span');
-            hoverTag.style.fontSize = '0.72rem';
-            hoverTag.style.color = 'var(--cor-amarela)';
-            hoverTag.style.marginTop = '0.5rem';
-            hoverTag.style.fontWeight = '600';
-            hoverTag.textContent = 'Obras Clássicas';
-
-            infoHover.appendChild(hoverTitle);
-            infoHover.appendChild(hoverAuthor);
-            infoHover.appendChild(hoverTag);
-
             link.appendChild(img);
-            link.appendChild(infoHover);
-
-            const infoDiv = document.createElement('div');
-            infoDiv.className = 'info-livro';
-
-            const titleH3 = document.createElement('h3');
-            titleH3.className = 'titulo-livro';
-            titleH3.textContent = title;
-
-            const authorP = document.createElement('p');
-            authorP.className = 'autor-livro';
-            authorP.textContent = authorName;
-
-            infoDiv.appendChild(titleH3);
-            infoDiv.appendChild(authorP);
-
-            article.appendChild(link);
-            article.appendChild(infoDiv);
-
-            container.appendChild(article);
+        } else {
+            const placeholder = document.createElement('div');
+            placeholder.className = 'imagem-livro imagem-livro-placeholder';
+            placeholder.setAttribute('aria-label', `Capa não disponível para ${title}`);
+            placeholder.textContent = 'Capa indisponível';
+            link.appendChild(placeholder);
         }
+
+        const infoHover = document.createElement('div');
+        infoHover.className = 'info-hover';
+
+        const hoverTitle = document.createElement('h4');
+        hoverTitle.className = 'fonte-titulo';
+        hoverTitle.style.fontSize = '1.15rem';
+        hoverTitle.style.marginBottom = '0.35rem';
+        hoverTitle.textContent = title;
+
+        const hoverAuthor = document.createElement('p');
+        hoverAuthor.style.fontSize = '0.85rem';
+        hoverAuthor.style.opacity = '0.85';
+        hoverAuthor.style.margin = '0';
+        hoverAuthor.textContent = authorName;
+
+        const hoverTag = document.createElement('span');
+        hoverTag.style.fontSize = '0.72rem';
+        hoverTag.style.color = 'var(--cor-amarela)';
+        hoverTag.style.marginTop = '0.5rem';
+        hoverTag.style.fontWeight = '600';
+        hoverTag.textContent = 'Obras Clássicas';
+
+        infoHover.appendChild(hoverTitle);
+        infoHover.appendChild(hoverAuthor);
+        infoHover.appendChild(hoverTag);
+        link.appendChild(infoHover);
+
+        const infoDiv = document.createElement('div');
+        infoDiv.className = 'info-livro';
+
+        const titleH3 = document.createElement('h3');
+        titleH3.className = 'titulo-livro';
+        titleH3.textContent = title;
+
+        const authorP = document.createElement('p');
+        authorP.className = 'autor-livro';
+        authorP.textContent = authorName;
+
+        infoDiv.appendChild(titleH3);
+        infoDiv.appendChild(authorP);
+
+        article.appendChild(link);
+        article.appendChild(infoDiv);
+
+        container.appendChild(article);
     });
 }
