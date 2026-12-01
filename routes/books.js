@@ -16,6 +16,7 @@ router.get('/', async (req, res) => {
     try {
         const result = await bookRepository.findPage(page.offset, page.limit);
         if (result.source === 'fallback') res.set('X-Data-Source', 'local-fallback');
+        if (result.source === 'combined') res.set('X-Data-Source', 'sql+fallback');
         return res.json(paginatedResponse(result, page.offset, page.limit));
     } catch (err) {
         console.error('[API Books] Erro ao consultar obras no SQL Server:', err);
@@ -88,5 +89,3 @@ router.delete('/:id', authMiddleware, catalogAdminMiddleware, transactionMiddlew
         return res.status(error.status || 500).json({ message: error.message || 'Erro ao excluir obra.' });
     }
 });
-
-module.exports = router;
